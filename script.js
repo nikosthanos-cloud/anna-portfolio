@@ -86,56 +86,67 @@
     });
   });
 
-  // GDPR Privacy Modal
+  // GDPR Privacy Modal (native <dialog>)
   const privacyModal = document.getElementById('privacy-modal');
   const openModalTriggers = [
     document.getElementById('open-privacy-modal'),
     document.getElementById('footer-privacy-trigger')
   ].filter(Boolean);
-  const closeModalTriggers = [
-    document.getElementById('close-privacy-modal'),
-    document.getElementById('accept-privacy-modal')
-  ].filter(Boolean);
-
-  let lastFocusedElement = null;
+  const closePrivacyBtn = document.getElementById('close-privacy-modal');
 
   const openPrivacyModal = () => {
-    if (!privacyModal) return;
-    lastFocusedElement = document.activeElement;
-    privacyModal.hidden = false;
-    const closeBtn = document.getElementById('close-privacy-modal');
-    if (closeBtn) closeBtn.focus();
+    if (!privacyModal || privacyModal.open) return;
+    privacyModal.showModal();
   };
 
   const closePrivacyModal = () => {
-    if (!privacyModal) return;
-    privacyModal.hidden = true;
-    if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
-      lastFocusedElement.focus();
-    }
+    if (!privacyModal || !privacyModal.open) return;
+    privacyModal.close();
   };
 
   openModalTriggers.forEach((trigger) => trigger.addEventListener('click', openPrivacyModal));
-  closeModalTriggers.forEach((trigger) => trigger.addEventListener('click', closePrivacyModal));
+  if (closePrivacyBtn) closePrivacyBtn.addEventListener('click', closePrivacyModal);
 
   if (privacyModal) {
-    privacyModal.addEventListener('click', (event) => {
-      if (event.target === privacyModal) closePrivacyModal();
+    privacyModal.addEventListener('close', () => {
+      privacyModal.returnValue = '';
     });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !privacyModal.hidden) closePrivacyModal();
-    });
+
+    // Fallback light-dismiss for browsers without <dialog closedby="any">
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutside = (e, dialog) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      privacyModal.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e, privacyModal);
+      });
+      privacyModal.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e, privacyModal)) privacyModal.close();
+      });
+    }
   }
 
   // Contact form AJAX submission (FormSubmit + mailto fallback)
   const contactForm = document.getElementById('contact-form');
   const submitBtn = document.getElementById('submit-btn');
+  const submitBtnLabel = submitBtn ? submitBtn.querySelector('.btn-label') : null;
   const formStatus = document.getElementById('form-status');
 
-  const setStatus = (type, html) => {
+  const setStatus = (type, nodes) => {
     if (!formStatus) return;
-    formStatus.className = `form-status ${type}`;
-    formStatus.innerHTML = html;
+    formStatus.className = type ? `form-status ${type}` : 'form-status';
+    formStatus.replaceChildren();
+    if (!nodes) return;
+    const list = Array.isArray(nodes) ? nodes : [nodes];
+    list.forEach((item) => {
+      if (typeof item === 'string') {
+        formStatus.appendChild(document.createTextNode(item));
+      } else if (item instanceof Node) {
+        formStatus.appendChild(item);
+      }
+    });
   };
 
   const buildMailtoLink = (data) => {
@@ -171,12 +182,13 @@
         _template: 'table'
       };
 
-      const originalLabel = submitBtn ? submitBtn.textContent : '';
+      const originalLabel = submitBtnLabel ? submitBtnLabel.textContent : (submitBtn ? submitBtn.textContent : '');
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Αποστολή…';
+        if (submitBtnLabel) submitBtnLabel.textContent = 'Αποστολή…';
+        else submitBtn.textContent = 'Αποστολή…';
       }
-      setStatus('', '');
+      setStatus('', null);
 
       try {
         const response = await fetch('https://formsubmit.co/ajax/anna.artec@gmail.com', {
@@ -199,15 +211,23 @@
         );
         contactForm.reset();
       } catch (err) {
-        const mailtoHref = buildMailtoLink(payload);
-        setStatus(
-          'is-error',
-          `Δεν κατέστη δυνατή η αυτόματη αποστολή αυτή τη στιγμή. Μπορείτε να στείλετε το μήνυμά σας απευθείας μέσω email πατώντας <a href="${mailtoHref}">εδώ (anna.artec@gmail.com)</a> ή καλώντας στο <strong>6932 886 266</strong>.`
-        );
+        const mailtoLink = document.createElement('a');
+        mailtoLink.href = buildMailtoLink(payload);
+        mailtoLink.textContent = 'εδώ (anna.artec@gmail.com)';
+        const phoneStrong = document.createElement('strong');
+        phoneStrong.textContent = '6932 886 266';
+        setStatus('is-error', [
+          'Δεν κατέστη δυνατή η αυτόματη αποστολή αυτή τη στιγμή. Μπορείτε να στείλετε το μήνυμά σας απευθείας μέσω email πατώντας ',
+          mailtoLink,
+          ' ή καλώντας στο ',
+          phoneStrong,
+          '.'
+        ]);
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
-          submitBtn.textContent = originalLabel || 'Αποστολή Μηνύματος';
+          if (submitBtnLabel) submitBtnLabel.textContent = originalLabel || 'Αποστολή Μηνύματος';
+          else submitBtn.textContent = originalLabel || 'Αποστολή Μηνύματος';
         }
       }
     });
